@@ -16,9 +16,9 @@ composer on NodeBB 4. It fixes how Quill behaves inside chat:
 - **Ctrl+Enter** (Cmd+Enter on Mac) sends the message. Plain Enter still adds a
   new line. The send button's tooltip shows the shortcut.
 
-- **@mentions in private rooms** only offer that room's members. In public
-  rooms a bare `@` lists forum users (up to 100) and typing searches the whole
-  forum.
+- **@mentions** only offer the members of the room you are in (the same
+  people as the room's user list), in private and public rooms alike. A bare
+  `@` lists them all.
 - **Being added to a private room** lists it in your chats straight away,
   marked unread. NodeBB normally hides the room until its next message.
 

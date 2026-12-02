@@ -6,7 +6,7 @@
  *   2. The @mention popup is only attached once (Quill attached it twice)
  *   3. Ctrl+Enter (Cmd+Enter on Mac) sends the message, and the send button's
  *      tooltip says so
- *   4. In a private room the @mention popup only offers that room's members
+ *   4. The @mention popup only offers the members of the room you are in
  *   5. A room you have just been added to appears in your chat list at once
  *   7. The popup opens upwards from the chat box instead of off the page
  *   6. The @mention popup closes when you abandon the tag (delete it, click
@@ -44,7 +44,8 @@ $(document).ready(function () {
 		el.dataset.quillChatFixAutocomplete = '1';
 	});
 
-	// 4. In private rooms, only offer the room's members in the @mention popup.
+	// 4. Only offer the room's members (the same people as the room's user
+	// list) in the @mention popup, for private and public rooms alike.
 	// The mentions plugin adds its strategy on the same events; depending on
 	// script order that is before or after us, so cover both.
 	const roomInfoCache = {};
@@ -56,16 +57,6 @@ $(document).ready(function () {
 		}
 		const promise = (async () => {
 			const api = await app.require('api');
-			let isPublic;
-			if (ajaxify.data && parseInt(ajaxify.data.roomId, 10) === parseInt(roomId, 10) &&
-				ajaxify.data.hasOwnProperty('public')) {
-				isPublic = !!ajaxify.data.public;
-			} else {
-				isPublic = !!(await api.get(`/chats/${roomId}`, {})).public;
-			}
-			if (isPublic) {
-				return { isPublic, users: [] };
-			}
 			const users = [];
 			for (let start = 0; start < 2000; start += 40) {
 				// eslint-disable-next-line no-await-in-loop
@@ -75,36 +66,10 @@ $(document).ready(function () {
 					break;
 				}
 			}
-			return { isPublic, users };
+			return { users };
 		})();
 		roomInfoCache[roomId] = { time: Date.now(), promise };
 		promise.catch(() => { delete roomInfoCache[roomId]; });
-		return promise;
-	}
-
-	// For public rooms a bare "@" lists forum users, so people can see that
-	// typing "@" started a tag; typing more searches the whole forum as before.
-	let forumUsersCache = null;
-
-	function getForumUsers() {
-		if (forumUsersCache && Date.now() - forumUsersCache.time < 60000) {
-			return forumUsersCache.promise;
-		}
-		const promise = (async () => {
-			const api = await app.require('api');
-			const users = [];
-			for (let page = 1; page <= 2; page += 1) {
-				// eslint-disable-next-line no-await-in-loop
-				const result = await api.get('/api/users', { section: 'joindate', page });
-				users.push(...(result.users || []));
-				if (!result.pagination || page >= result.pagination.pageCount) {
-					break;
-				}
-			}
-			return users;
-		})();
-		forumUsersCache = { time: Date.now(), promise };
-		promise.catch(() => { forumUsersCache = null; });
 		return promise;
 	}
 
@@ -122,6 +87,9 @@ $(document).ready(function () {
 		let helpers;
 		let slugify;
 		strategy.quillChatFixWrapped = true;
+		// The library would otherwise remember each list for the life of the
+		// page and miss people who join later; getRoomInfo has its own short cache.
+		strategy.cache = false;
 
 		strategy.search = function (term, callback, ...rest) {
 			Promise.all([
@@ -136,12 +104,6 @@ $(document).ready(function () {
 				).map(user => ({ ...user, quillChatFixMember: true }))
 					.sort((a, b) => a.username.localeCompare(b.username));
 
-				if (room.isPublic) {
-					if (needle) {
-						return original.search.call(strategy, term, callback, ...rest);
-					}
-					return getForumUsers().then(users => callback(toEntries(users)));
-				}
 				callback(toEntries(room.users.filter(user => !needle || (
 					user && [user.username, user.userslug, user.displayname, user.fullname].some(
 						name => name && String(name).toLocaleLowerCase().includes(needle)
