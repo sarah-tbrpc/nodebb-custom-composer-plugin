@@ -11,6 +11,8 @@ composer on NodeBB 4. It fixes how Quill behaves inside chat:
   keyboard (Enter/Tab) worked, and the popup appeared twice.
 - **The @mention popup closes** when you abandon a tag (delete it, move the
   cursor away or click elsewhere) instead of staying on screen.
+- **The popup opens upwards** from the chat box, so the list is not cut off by
+  the bottom of the page.
 - **Ctrl+Enter** (Cmd+Enter on Mac) sends the message. Plain Enter still adds a
   new line. The send button's tooltip shows the shortcut.
 

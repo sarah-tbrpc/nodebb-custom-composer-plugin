@@ -8,6 +8,7 @@
  *      tooltip says so
  *   4. In a private room the @mention popup only offers that room's members
  *   5. A room you have just been added to appears in your chat list at once
+ *   7. The popup opens upwards from the chat box instead of off the page
  *   6. The @mention popup closes when you abandon the tag (delete it, click
  *      away, move the cursor) instead of staying on screen
  */
@@ -234,6 +235,12 @@ $(document).ready(function () {
 		}
 		const state = { dropdownClass: className.split(/\s+/)[0], strategies: data.strategies };
 		el.quillChatFixPopup = state;
+
+		// 7. Open the popup upwards when the editor sits in the lower half of the
+		// window (the chat box does), so the list is not cut off by the page edge.
+		if (el.getBoundingClientRect().top > window.innerHeight / 2) {
+			data.options.placement = 'top';
+		}
 
 		const check = () => closeStalePopup(el, state);
 		const checkSoon = () => { setTimeout(check, 0); setTimeout(check, 400); };
