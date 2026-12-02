@@ -81,6 +81,32 @@ $(document).ready(function () {
 		return promise;
 	}
 
+	// For public rooms a bare "@" lists forum users, so people can see that
+	// typing "@" started a tag; typing more searches the whole forum as before.
+	let forumUsersCache = null;
+
+	function getForumUsers() {
+		if (forumUsersCache && Date.now() - forumUsersCache.time < 60000) {
+			return forumUsersCache.promise;
+		}
+		const promise = (async () => {
+			const api = await app.require('api');
+			const users = [];
+			for (let page = 1; page <= 2; page += 1) {
+				// eslint-disable-next-line no-await-in-loop
+				const result = await api.get('/api/users', { section: 'joindate', page });
+				users.push(...(result.users || []));
+				if (!result.pagination || page >= result.pagination.pageCount) {
+					break;
+				}
+			}
+			return users;
+		})();
+		forumUsersCache = { time: Date.now(), promise };
+		promise.catch(() => { forumUsersCache = null; });
+		return promise;
+	}
+
 	function isMentionStrategy(strategy) {
 		return strategy && strategy.match instanceof RegExp && strategy.match.source.includes('@') &&
 			typeof strategy.search === 'function' && !strategy.quillChatFixWrapped;
@@ -102,20 +128,24 @@ $(document).ready(function () {
 			]).then(([room, _helpers, _slugify]) => {
 				helpers = _helpers;
 				slugify = _slugify;
-				if (room.isPublic) {
-					return original.search.call(strategy, term, callback, ...rest);
-				}
 				const needle = String(term || '').toLocaleLowerCase();
-				const matches = room.users.filter((user) => {
-					if (!user || !user.username || parseInt(user.uid, 10) === parseInt(app.user.uid, 10)) {
-						return false;
+				const toEntries = users => users.filter(
+					user => user && user.username && parseInt(user.uid, 10) > 0 &&
+						parseInt(user.uid, 10) !== parseInt(app.user.uid, 10)
+				).map(user => ({ ...user, quillChatFixMember: true }))
+					.sort((a, b) => a.username.localeCompare(b.username));
+
+				if (room.isPublic) {
+					if (needle) {
+						return original.search.call(strategy, term, callback, ...rest);
 					}
-					return !needle || [user.username, user.userslug, user.displayname, user.fullname].some(
+					return getForumUsers().then(users => callback(toEntries(users)));
+				}
+				callback(toEntries(room.users.filter(user => !needle || (
+					user && [user.username, user.userslug, user.displayname, user.fullname].some(
 						name => name && String(name).toLocaleLowerCase().includes(needle)
-					);
-				}).map(user => ({ ...user, quillChatFixMember: true }));
-				matches.sort((a, b) => a.username.localeCompare(b.username));
-				callback(matches);
+					)
+				))));
 			}).catch(() => original.search.call(strategy, term, callback, ...rest));
 		};
 
