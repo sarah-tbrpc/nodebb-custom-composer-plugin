@@ -1,15 +1,22 @@
 # nodebb-plugin-quill-chat-fix
 
-Small companion plugin for forums running `nodebb-plugin-composer-quill` on NodeBB 4.
+Companion plugin for forums running `nodebb-plugin-composer-quill` as the
+composer on NodeBB 4. It fixes how Quill behaves inside chat:
 
-Without it, editing a chat message saves an empty message: NodeBB 4 sends the
-edit as plain text, Quill expects its own JSON format, fails to convert it and
-stores a blank. This plugin converts in both directions around Quill's hooks so
-the edit box shows plain text and saves correctly.
+- **Editing a chat message** no longer saves it as blank. NodeBB 4 sends the
+  edit as plain text, Quill expects its own JSON format and stored an empty
+  message. The plugin converts in both directions around Quill's hooks, so the
+  edit box shows plain text and saves correctly.
+- **Clicking a name in the @mention popup** inserts it. Previously only the
+  keyboard (Enter/Tab) worked, and the popup appeared twice.
+- **Ctrl+Enter** (Cmd+Enter on Mac) sends the message. Plain Enter still adds a
+  new line. The send button's tooltip shows the shortcut.
 
-Editing a message this way keeps its text and emoji but drops rich formatting
+Editing a message keeps its text, mentions and emoji but drops rich formatting
 (bold, links with custom text) from that message.
 
-Install by copying this folder to `node_modules/nodebb-plugin-quill-chat-fix`
-in the NodeBB directory, then `./nodebb activate nodebb-plugin-quill-chat-fix`
-and restart.
+## Install
+
+Copy this folder to `node_modules/nodebb-plugin-quill-chat-fix` in the NodeBB
+directory, run `./nodebb activate nodebb-plugin-quill-chat-fix`, then rebuild
+and restart NodeBB.

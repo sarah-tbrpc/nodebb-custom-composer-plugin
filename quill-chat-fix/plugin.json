@@ -1,11 +1,26 @@
 {
   "id": "nodebb-plugin-quill-chat-fix",
   "name": "Quill Chat Edit Fix",
-  "description": "Makes chat message editing work when nodebb-plugin-composer-quill is the active composer on NodeBB 4.",
+  "description": "Fixes for nodebb-plugin-composer-quill in chat on NodeBB 4: message editing, clickable @mentions, Ctrl+Enter to send.",
   "library": "./library.js",
   "hooks": [
-    { "hook": "filter:messaging.save", "method": "toDelta", "priority": 5 },
-    { "hook": "filter:messaging.edit", "method": "toDelta", "priority": 5 },
-    { "hook": "filter:messaging.getFields", "method": "toPlainText", "priority": 15 }
+    {
+      "hook": "filter:messaging.save",
+      "method": "toDelta",
+      "priority": 5
+    },
+    {
+      "hook": "filter:messaging.edit",
+      "method": "toDelta",
+      "priority": 5
+    },
+    {
+      "hook": "filter:messaging.getFields",
+      "method": "toPlainText",
+      "priority": 15
+    }
+  ],
+  "scripts": [
+    "static/chat.js"
   ]
 }
