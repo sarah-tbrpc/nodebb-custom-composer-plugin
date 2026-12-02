@@ -1,0 +1,10 @@
+{
+  "name": "nodebb-plugin-quill-chat-fix",
+  "version": "1.0.0",
+  "description": "Makes chat message editing work when nodebb-plugin-composer-quill is the active composer on NodeBB 4.",
+  "main": "library.js",
+  "license": "MIT",
+  "nbbpm": {
+    "compatibility": "^4.0.0"
+  }
+}
