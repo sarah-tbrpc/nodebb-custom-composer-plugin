@@ -20,7 +20,12 @@ composer on NodeBB 4. It fixes how Quill behaves inside chat:
   people as the room's user list), in private and public rooms alike. A bare
   `@` lists them all.
 - **Being added to a private room** lists it in your chats straight away,
-  marked unread. NodeBB normally hides the room until its next message.
+  marked unread, and sends you a notification saying who added you. NodeBB
+  normally hides the room until its next message and sends nothing.
+- **Being @mentioned in a private room** sends a mention notification (the
+  mentions plugin only does this for public rooms). It is skipped if you are
+  looking at the room or have muted it, and it replaces the generic "new
+  message" notification for that message rather than adding a second one.
 
 Editing a message keeps its text, mentions and emoji but drops rich formatting
 (bold, links with custom text) from that message.

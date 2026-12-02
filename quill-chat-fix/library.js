@@ -16,6 +16,10 @@ const winston = require.main.require('winston');
 const db = require.main.require('./src/database');
 const Messaging = require.main.require('./src/messaging');
 const sockets = require.main.require('./src/socket.io');
+const User = require.main.require('./src/user');
+const Notifications = require.main.require('./src/notifications');
+const tx = require.main.require('./src/translator');
+const validator = require.main.require('validator');
 
 const plugin = {};
 
@@ -76,11 +80,20 @@ plugin.toPlainText = async (data) => {
 /*
  * NodeBB only lists a private room for a user once a message arrives in it, so
  * someone added through "Manage Room" cannot see the room until the next
- * message. List it for them (as unread) as soon as they are added.
+ * message, and is never told they were added. List the room for them (as
+ * unread) as soon as they are added, and send them a notification.
  */
-async function showRoomToNewMembers(uids, roomId) {
+function roomLabel(roomData, roomId) {
+	return tx.escape(validator.escape(String(roomData.roomName || ''))) || `Room ${roomId}`;
+}
+
+async function isPrivateRoom(roomId) {
 	const isPublic = await db.getObjectField(`chat:room:${roomId}`, 'public');
-	if (parseInt(isPublic, 10) === 1) {
+	return parseInt(isPublic, 10) !== 1;
+}
+
+async function welcomeNewMembers(adderUid, uids, roomId) {
+	if (!await isPrivateRoom(roomId)) {
 		return;
 	}
 
@@ -93,30 +106,152 @@ async function showRoomToNewMembers(uids, roomId) {
 		Messaging.isUsersInRoom(uids, roomId),
 		db.isMemberOfSortedSets(uids.map(uid => `uid:${uid}:chat:rooms`), roomId),
 	]);
-	const newUids = uids.filter((uid, idx) => inRoom[idx] && !alreadyListed[idx]);
-	if (!newUids.length) {
-		return;
+
+	const unlisted = uids.filter((uid, idx) => inRoom[idx] && !alreadyListed[idx]);
+	if (unlisted.length) {
+		await Messaging.addRoomToUsers(roomId, unlisted, Date.now());
+		await Messaging.markUnread(unlisted, roomId);
+		Messaging.pushUnreadCount(unlisted);
+		unlisted.forEach((uid) => {
+			sockets.in(`uid_${uid}`).emit('event:quill-chat-fix.addedToRoom', { roomId });
+		});
 	}
 
-	await Messaging.addRoomToUsers(roomId, newUids, Date.now());
-	await Messaging.markUnread(newUids, roomId);
-	Messaging.pushUnreadCount(newUids);
-	newUids.forEach((uid) => {
-		sockets.in(`uid_${uid}`).emit('event:quill-chat-fix.addedToRoom', { roomId });
+	const toNotify = uids.filter((uid, idx) => inRoom[idx] && uid !== String(adderUid));
+	if (!toNotify.length) {
+		return;
+	}
+	const [roomData, displayname] = await Promise.all([
+		Messaging.getRoomData(roomId),
+		User.getNotificationDisplayname(adderUid),
+	]);
+	if (!roomData) {
+		return;
+	}
+	const notification = await Notifications.create({
+		type: 'new-group-chat',
+		bodyShort: `<strong>${displayname}</strong> added you to the chat room <strong>${roomLabel(roomData, roomId)}</strong>`,
+		nid: `quill-chat-fix:added:${roomId}:${adderUid}:${Date.now()}`,
+		from: adderUid,
+		roomId: roomId,
+		path: `/chats/${roomId}`,
 	});
+	await Notifications.push(notification, toNotify);
 }
 
 plugin.onAddUsersToRoom = async (payload) => {
 	// This hook fires just before the users are added, so act shortly afterwards
 	if (payload && payload.inRoom && Array.isArray(payload.uids) && payload.uids.length) {
-		const { uids, roomId } = payload;
+		const { uid, uids, roomId } = payload;
 		setTimeout(() => {
-			showRoomToNewMembers(uids, roomId).catch((err) => {
-				winston.warn(`[quill-chat-fix] Could not list room ${roomId} for new members: ${err.message}`);
+			welcomeNewMembers(uid, uids, roomId).catch((err) => {
+				winston.warn(`[quill-chat-fix] Could not welcome new members of room ${roomId}: ${err.message}`);
 			});
 		}, 500);
 	}
 	return payload;
+};
+
+/*
+ * The mentions plugin only notifies about @mentions in public rooms. Do the
+ * same for private rooms: tell a mentioned member right away, unless they are
+ * looking at the room or have muted it.
+ */
+function mentionedSlugs(text) {
+	const slugs = new Set();
+	const regex = /(?:^|[\s (>])@([^\s @<>()"']+)/gu;
+	let match = regex.exec(text);
+	while (match) {
+		const slug = match[1].replace(/[.,;:!?]+$/, '').toLowerCase();
+		if (slug) {
+			slugs.add(slug);
+		}
+		match = regex.exec(text);
+	}
+	return [...slugs];
+}
+
+async function mentionedUids(text) {
+	// Block tags separate words; inline tags (the mention link wraps the name in
+	// its own elements) must vanish without splitting "@" from the name.
+	const plain = String(text || '')
+		.replace(/<\/?(?:p|br|div|li|ul|ol|blockquote|pre|h[1-6])\b[^>]*>/gi, ' ')
+		.replace(/<[^>]*>/g, '');
+	const slugs = mentionedSlugs(plain);
+	if (!slugs.length) {
+		return [];
+	}
+	const uids = await db.sortedSetScores('userslug:uid', slugs);
+	return [...new Set(uids.filter(Boolean).map(String))];
+}
+
+function messageText(message) {
+	const delta = parseDelta(message.quillDelta);
+	return delta ? deltaToText(delta) : String(message.content || '');
+}
+
+plugin.notifyPrivateMention = async ({ message }) => {
+	try {
+		if (!message || message.system || !await isPrivateRoom(message.roomId)) {
+			return;
+		}
+		const { roomId, mid } = message;
+		const fromuid = String(message.fromuid);
+		const uids = (await mentionedUids(messageText(message))).filter(uid => uid !== fromuid);
+		if (!uids.length) {
+			return;
+		}
+
+		const [viewing, inRoom, settings, roomData, displayname, parsedMessage] = await Promise.all([
+			sockets.getUidsInRoom(`chat_room_${roomId}`),
+			Messaging.isUsersInRoom(uids, roomId),
+			Messaging.getUidsNotificationSetting(uids, roomId),
+			Messaging.getRoomData(roomId),
+			User.getNotificationDisplayname(fromuid),
+			Messaging.parse(message.content, message.fromuid, 0, roomId, false),
+		]);
+		const viewingUids = (viewing || []).map(String);
+		const toNotify = uids.filter((uid, idx) => inRoom[idx] && !viewingUids.includes(uid) &&
+			settings[idx] !== Messaging.notificationSettings.NONE);
+		if (!roomData || !toNotify.length) {
+			return;
+		}
+
+		const notification = await Notifications.create({
+			type: 'mention',
+			bodyShort: tx.compile(
+				'notifications:user-mentioned-you-in-room', displayname, Messaging.getRoomIcon(roomData), roomLabel(roomData, roomId)
+			),
+			bodyLong: parsedMessage,
+			nid: `chat_${roomId}_${fromuid}_${mid}`,
+			mid: mid,
+			from: message.fromuid,
+			roomId: roomId,
+			path: `/chats/${roomId}`,
+			importance: 6,
+		});
+		await Notifications.push(notification, toNotify);
+	} catch (err) {
+		winston.warn(`[quill-chat-fix] Could not send mention notification: ${err.message}`);
+	}
+};
+
+// A mentioned member gets the mention notification above, so drop them from
+// NodeBB's generic "new message" notification for that same message.
+plugin.skipDuplicateChatNotification = async (data) => {
+	try {
+		const { notification } = data;
+		if (notification && Array.isArray(data.uids) && notification.roomId && notification.bodyLong &&
+			['new-chat', 'new-group-chat'].includes(notification.type) && await isPrivateRoom(notification.roomId)) {
+			const mentioned = await mentionedUids(notification.bodyLong);
+			if (mentioned.length) {
+				data.uids = data.uids.filter(uid => !mentioned.includes(String(uid)));
+			}
+		}
+	} catch (err) {
+		winston.warn(`[quill-chat-fix] Could not check for duplicate notification: ${err.message}`);
+	}
+	return data;
 };
 
 module.exports = plugin;
