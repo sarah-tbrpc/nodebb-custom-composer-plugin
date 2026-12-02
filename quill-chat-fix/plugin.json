@@ -1,7 +1,7 @@
 {
   "id": "nodebb-plugin-quill-chat-fix",
-  "name": "Quill Chat Edit Fix",
-  "description": "Fixes for nodebb-plugin-composer-quill in chat on NodeBB 4: message editing, clickable @mentions, Ctrl+Enter to send.",
+  "name": "Quill Chat Fixes",
+  "description": "Chat fixes for forums using nodebb-plugin-composer-quill on NodeBB 4: message editing, @mentions limited to room members, Ctrl+Enter to send, rooms listed as soon as you are added.",
   "library": "./library.js",
   "hooks": [
     {
@@ -18,6 +18,10 @@
       "hook": "filter:messaging.getFields",
       "method": "toPlainText",
       "priority": 15
+    },
+    {
+      "hook": "filter:messaging.addUsersToRoom",
+      "method": "onAddUsersToRoom"
     }
   ],
   "scripts": [

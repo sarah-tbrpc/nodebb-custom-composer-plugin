@@ -12,7 +12,10 @@
  *     instead of raw delta JSON
  */
 
+const winston = require.main.require('winston');
 const db = require.main.require('./src/database');
+const Messaging = require.main.require('./src/messaging');
+const sockets = require.main.require('./src/socket.io');
 
 const plugin = {};
 
@@ -68,6 +71,52 @@ plugin.toPlainText = async (data) => {
 		data.message.content = typeof stored === 'string' ? stored : '';
 	}
 	return data;
+};
+
+/*
+ * NodeBB only lists a private room for a user once a message arrives in it, so
+ * someone added through "Manage Room" cannot see the room until the next
+ * message. List it for them (as unread) as soon as they are added.
+ */
+async function showRoomToNewMembers(uids, roomId) {
+	const isPublic = await db.getObjectField(`chat:room:${roomId}`, 'public');
+	if (parseInt(isPublic, 10) === 1) {
+		return;
+	}
+
+	// Local users only, and only those the add actually went through for
+	uids = [...new Set(uids.map(String))].filter(uid => /^\d+$/.test(uid));
+	if (!uids.length) {
+		return;
+	}
+	const [inRoom, alreadyListed] = await Promise.all([
+		Messaging.isUsersInRoom(uids, roomId),
+		db.isMemberOfSortedSets(uids.map(uid => `uid:${uid}:chat:rooms`), roomId),
+	]);
+	const newUids = uids.filter((uid, idx) => inRoom[idx] && !alreadyListed[idx]);
+	if (!newUids.length) {
+		return;
+	}
+
+	await Messaging.addRoomToUsers(roomId, newUids, Date.now());
+	await Messaging.markUnread(newUids, roomId);
+	Messaging.pushUnreadCount(newUids);
+	newUids.forEach((uid) => {
+		sockets.in(`uid_${uid}`).emit('event:quill-chat-fix.addedToRoom', { roomId });
+	});
+}
+
+plugin.onAddUsersToRoom = async (payload) => {
+	// This hook fires just before the users are added, so act shortly afterwards
+	if (payload && payload.inRoom && Array.isArray(payload.uids) && payload.uids.length) {
+		const { uids, roomId } = payload;
+		setTimeout(() => {
+			showRoomToNewMembers(uids, roomId).catch((err) => {
+				winston.warn(`[quill-chat-fix] Could not list room ${roomId} for new members: ${err.message}`);
+			});
+		}, 500);
+	}
+	return payload;
 };
 
 module.exports = plugin;

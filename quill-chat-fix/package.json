@@ -1,7 +1,7 @@
 {
   "name": "nodebb-plugin-quill-chat-fix",
-  "version": "1.1.0",
-  "description": "Fixes for nodebb-plugin-composer-quill in chat on NodeBB 4: message editing, clickable @mentions, Ctrl+Enter to send.",
+  "version": "1.2.0",
+  "description": "Chat fixes for forums using nodebb-plugin-composer-quill on NodeBB 4: message editing, @mentions limited to room members, Ctrl+Enter to send, rooms listed as soon as you are added.",
   "main": "library.js",
   "license": "MIT",
   "nbbpm": {

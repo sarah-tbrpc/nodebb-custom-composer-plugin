@@ -6,6 +6,8 @@
  *   2. The @mention popup is only attached once (Quill attached it twice)
  *   3. Ctrl+Enter (Cmd+Enter on Mac) sends the message, and the send button's
  *      tooltip says so
+ *   4. In a private room the @mention popup only offers that room's members
+ *   5. A room you have just been added to appears in your chat list at once
  */
 
 $(document).ready(function () {
@@ -37,6 +39,132 @@ $(document).ready(function () {
 			return;
 		}
 		el.dataset.quillChatFixAutocomplete = '1';
+	});
+
+	// 4. In private rooms, only offer the room's members in the @mention popup.
+	// The mentions plugin adds its strategy on the same events; depending on
+	// script order that is before or after us, so cover both.
+	const roomInfoCache = {};
+
+	function getRoomInfo(roomId) {
+		const cached = roomInfoCache[roomId];
+		if (cached && Date.now() - cached.time < 30000) {
+			return cached.promise;
+		}
+		const promise = (async () => {
+			const api = await app.require('api');
+			let isPublic;
+			if (ajaxify.data && parseInt(ajaxify.data.roomId, 10) === parseInt(roomId, 10) &&
+				ajaxify.data.hasOwnProperty('public')) {
+				isPublic = !!ajaxify.data.public;
+			} else {
+				isPublic = !!(await api.get(`/chats/${roomId}`, {})).public;
+			}
+			if (isPublic) {
+				return { isPublic, users: [] };
+			}
+			const users = [];
+			for (let start = 0; start < 2000; start += 40) {
+				// eslint-disable-next-line no-await-in-loop
+				const page = (await api.get(`/chats/${roomId}/users`, { start })).users || [];
+				users.push(...page);
+				if (page.length < 40) {
+					break;
+				}
+			}
+			return { isPublic, users };
+		})();
+		roomInfoCache[roomId] = { time: Date.now(), promise };
+		promise.catch(() => { delete roomInfoCache[roomId]; });
+		return promise;
+	}
+
+	function isMentionStrategy(strategy) {
+		return strategy && strategy.match instanceof RegExp && strategy.match.source.includes('@') &&
+			typeof strategy.search === 'function' && !strategy.quillChatFixWrapped;
+	}
+
+	function limitToRoomMembers(strategy, roomId) {
+		const original = {
+			search: strategy.search,
+			template: strategy.template,
+			replace: strategy.replace,
+		};
+		let helpers;
+		let slugify;
+		strategy.quillChatFixWrapped = true;
+
+		strategy.search = function (term, callback, ...rest) {
+			Promise.all([
+				getRoomInfo(roomId), app.require('helpers'), app.require('slugify'),
+			]).then(([room, _helpers, _slugify]) => {
+				helpers = _helpers;
+				slugify = _slugify;
+				if (room.isPublic) {
+					return original.search.call(strategy, term, callback, ...rest);
+				}
+				const needle = String(term || '').toLocaleLowerCase();
+				const matches = room.users.filter((user) => {
+					if (!user || !user.username || parseInt(user.uid, 10) === parseInt(app.user.uid, 10)) {
+						return false;
+					}
+					return !needle || [user.username, user.userslug, user.displayname, user.fullname].some(
+						name => name && String(name).toLocaleLowerCase().includes(needle)
+					);
+				}).map(user => ({ ...user, quillChatFixMember: true }));
+				matches.sort((a, b) => a.username.localeCompare(b.username));
+				callback(matches);
+			}).catch(() => original.search.call(strategy, term, callback, ...rest));
+		};
+
+		strategy.template = function (entry, ...rest) {
+			if (!entry || !entry.quillChatFixMember) {
+				return original.template.call(strategy, entry, ...rest);
+			}
+			const fullname = entry.fullname ? ` (${helpers.escape(entry.fullname)})` : '';
+			return `${helpers.buildAvatar(entry, '24px', true)} ${helpers.escape(entry.username)}${fullname}`;
+		};
+
+		strategy.replace = function (entry, ...rest) {
+			if (!entry || !entry.quillChatFixMember) {
+				return original.replace.call(strategy, entry, ...rest);
+			}
+			return `@${entry.userslug || slugify(entry.username)} `;
+		};
+	}
+
+	$(window).on('composer:autocomplete:init chat:autocomplete:init', function (ev, data) {
+		const el = data && data.element && data.element.get(0);
+		const roomEl = el && el.closest('[data-roomid]');
+		const roomId = roomEl && parseInt(roomEl.getAttribute('data-roomid'), 10);
+		if (!roomId || !Array.isArray(data.strategies)) {
+			return;
+		}
+		const wrap = (strategy) => {
+			if (isMentionStrategy(strategy)) {
+				limitToRoomMembers(strategy, roomId);
+			}
+		};
+		data.strategies.forEach(wrap);
+		const push = data.strategies.push;
+		data.strategies.push = function (...strategies) {
+			strategies.forEach(wrap);
+			return push.apply(this, strategies);
+		};
+	});
+
+	// 5. Show a room in the chat list as soon as the server says we were added.
+	function onAddedToRoom(data) {
+		if (!data || !data.roomId || !ajaxify.data || !ajaxify.data.template || !ajaxify.data.template.chats) {
+			return;
+		}
+		require(['forum/chats'], function (Chats) {
+			Chats.updateTeaser(data.roomId, null).catch(() => {});
+		});
+	}
+	$(window).on('action:app.load', function () {
+		socket.removeListener('event:quill-chat-fix.addedToRoom', onAddedToRoom);
+		socket.on('event:quill-chat-fix.addedToRoom', onAddedToRoom);
 	});
 
 	// 3. Ctrl/Cmd+Enter sends. Capture phase so Quill never sees the keypress
