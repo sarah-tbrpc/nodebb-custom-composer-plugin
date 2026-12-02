@@ -8,6 +8,8 @@
  *      tooltip says so
  *   4. In a private room the @mention popup only offers that room's members
  *   5. A room you have just been added to appears in your chat list at once
+ *   6. The @mention popup closes when you abandon the tag (delete it, click
+ *      away, move the cursor) instead of staying on screen
  */
 
 $(document).ready(function () {
@@ -22,7 +24,7 @@ $(document).ready(function () {
 	// 1. A mouse press on the popup used to pull the cursor out of the editor,
 	// so the click that followed had nowhere to insert the name.
 	document.addEventListener('mousedown', function (e) {
-		if (e.target.closest && e.target.closest('.textcomplete-dropdown') && inQuillEditor(document.activeElement)) {
+		if (e.target.closest && e.target.closest('.textcomplete-dropdown')) {
 			e.preventDefault();
 		}
 	}, true);
@@ -151,6 +153,72 @@ $(document).ready(function () {
 			strategies.forEach(wrap);
 			return push.apply(this, strategies);
 		};
+	});
+
+	// 6. The autocomplete library only re-evaluates the popup while the cursor
+	// sits in text that could be a tag, so it stays open if the text is deleted,
+	// the cursor moves away or the editor loses focus. Close it in those cases
+	// by sending the editor the same Escape signal the library listens for.
+	function textBeforeCursor(el) {
+		if (el.nodeName === 'TEXTAREA' || el.nodeName === 'INPUT') {
+			return el.value.slice(0, el.selectionStart);
+		}
+		const selection = window.getSelection();
+		if (!selection || !selection.rangeCount) {
+			return null;
+		}
+		const range = selection.getRangeAt(0);
+		if (!range.collapsed || !el.contains(range.startContainer) || range.startContainer.nodeType !== Node.TEXT_NODE) {
+			return null;
+		}
+		return range.startContainer.wholeText.substring(0, range.startOffset);
+	}
+
+	function closeStalePopup(el, state) {
+		const popups = Array.from(document.querySelectorAll(`.${state.dropdownClass}`));
+		if (!popups.some(popup => popup.offsetParent !== null)) {
+			return;
+		}
+		let stale = !document.body.contains(el) || document.activeElement !== el;
+		if (!stale) {
+			const before = textBeforeCursor(el);
+			stale = before === null || !state.strategies.some((strategy) => {
+				if (!(strategy.match instanceof RegExp)) {
+					return true; // unknown kind of trigger: leave the popup alone
+				}
+				strategy.match.lastIndex = 0;
+				return strategy.match.test(before);
+			});
+		}
+		if (stale) {
+			// Not bubbling, so nothing else (e.g. closing a chat window) reacts
+			el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 }));
+		}
+	}
+
+	$(window).on('composer:autocomplete:init chat:autocomplete:init', function (ev, data) {
+		const el = data && data.element && data.element.get(0);
+		const className = data && data.options && data.options.className;
+		if (!el || !className || !el.closest('[data-roomid]') || el.quillChatFixPopup) {
+			return;
+		}
+		const state = { dropdownClass: className.split(/\s+/)[0], strategies: data.strategies };
+		el.quillChatFixPopup = state;
+
+		const check = () => closeStalePopup(el, state);
+		const checkSoon = () => { setTimeout(check, 0); setTimeout(check, 400); };
+		['input', 'keyup', 'mouseup', 'blur'].forEach(name => el.addEventListener(name, checkSoon));
+
+		// Search results can arrive after the tag was abandoned and reopen the
+		// popup, so also check whenever a popup becomes visible.
+		setTimeout(() => {
+			document.querySelectorAll(`.${state.dropdownClass}`).forEach((popup) => {
+				if (!popup.quillChatFixObserved) {
+					popup.quillChatFixObserved = true;
+					new MutationObserver(checkSoon).observe(popup, { attributes: true, attributeFilter: ['style'] });
+				}
+			});
+		}, 0);
 	});
 
 	// 5. Show a room in the chat list as soon as the server says we were added.

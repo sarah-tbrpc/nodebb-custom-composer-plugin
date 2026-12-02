@@ -9,6 +9,8 @@ composer on NodeBB 4. It fixes how Quill behaves inside chat:
   edit box shows plain text and saves correctly.
 - **Clicking a name in the @mention popup** inserts it. Previously only the
   keyboard (Enter/Tab) worked, and the popup appeared twice.
+- **The @mention popup closes** when you abandon a tag (delete it, move the
+  cursor away or click elsewhere) instead of staying on screen.
 - **Ctrl+Enter** (Cmd+Enter on Mac) sends the message. Plain Enter still adds a
   new line. The send button's tooltip shows the shortcut.
 
